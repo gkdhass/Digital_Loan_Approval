@@ -2,6 +2,10 @@ const axios = require('axios');
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:5001';
 
+// Keep AI/OCR calls on a short leash so they can never hold a request open.
+const AI_TIMEOUT_MS = Math.min(Number(process.env.AI_SERVICE_TIMEOUT_MS) || 3000, 3000);
+const AI_HEALTH_TIMEOUT_MS = Math.min(AI_TIMEOUT_MS, 2500);
+
 /**
  * Call AI service to predict loan risk
  * @param {Object} applicationData - Loan application data
@@ -26,7 +30,7 @@ async function predictLoanRisk(applicationData) {
       `${AI_SERVICE_URL}/predict-risk`,
       payload,
       {
-        timeout: 10000, // 10 second timeout
+        timeout: AI_TIMEOUT_MS, // 3s max - never block application creation
         headers: {
           'Content-Type': 'application/json',
         },
@@ -69,7 +73,7 @@ async function predictLoanRisk(applicationData) {
 async function checkAIServiceHealth() {
   try {
     const response = await axios.get(`${AI_SERVICE_URL}/health`, {
-      timeout: 5000,
+      timeout: AI_HEALTH_TIMEOUT_MS,
     });
     return response.status === 200;
   } catch (error) {

@@ -1,5 +1,3 @@
-const PDFDocument = require('pdfkit');
-
 /**
  * Generate loan agreement PDF
  * @param {Object} application - Loan application data
@@ -8,6 +6,9 @@ const PDFDocument = require('pdfkit');
  * @returns {Buffer} PDF buffer
  */
 const generateLoanAgreement = (application, user, loanType) => {
+  // Lazy-load pdfkit: keeps auth/login cold starts from pulling in PDF libs.
+  const PDFDocument = require('pdfkit');
+
   return new Promise((resolve, reject) => {
     try {
       console.log('[pdfGenerator] Starting PDF generation for application:', application.applicationNumber);

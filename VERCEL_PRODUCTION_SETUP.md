@@ -6,13 +6,13 @@ Set these in **Vercel Dashboard → Backend Project → Settings → Environment
 
 ### Production URLs (Recommended)
 ```bash
-CLIENT_URL=https://gkdhassbank.vercel.app,http://localhost:5173
+CLIENT_URL=https://gkbank.vercel.app,http://localhost:5173
 ALLOW_VERCEL_PREVIEWS=false
 ```
 
 ### Development/Testing (Allow All Preview URLs)
 ```bash
-CLIENT_URL=https://gkdhassbank.vercel.app,http://localhost:5173
+CLIENT_URL=https://gkbank.vercel.app,http://localhost:5173
 ALLOW_VERCEL_PREVIEWS=true
 ```
 
@@ -24,7 +24,7 @@ ALLOW_VERCEL_PREVIEWS=true
 
 ### ✅ Production URL (Stable - Use This)
 ```
-https://gkdhassbank.vercel.app
+https://gkbank.vercel.app
 ```
 
 ### ✅ Localhost (Development)
@@ -69,7 +69,7 @@ The server now logs every CORS decision:
 
 ### Logs to Watch For:
 ```
-✅ CORS allowed (explicit): https://gkdhassbank.vercel.app
+✅ CORS allowed (explicit): https://gkbank.vercel.app
 ✅ CORS allowed (Vercel preview): https://preview-abc123.vercel.app
 ❌ CORS blocked: https://unauthorized-site.com
 ```
@@ -91,7 +91,7 @@ The server now logs every CORS decision:
 3. ✅ Frontend environment variable `VITE_API_URL` set to: `https://digital-loan-approval.vercel.app/api`
 
 ### Test Registration:
-1. Go to: `https://gkdhassbank.vercel.app`
+1. Go to: `https://gkbank.vercel.app`
 2. Open browser DevTools → Network tab
 3. Try to register
 4. Check request URL: Should be `https://digital-loan-approval.vercel.app/api/auth/register`
@@ -109,7 +109,7 @@ The server now logs every CORS decision:
 ### Production Setup (Secure)
 ```bash
 # Backend Vercel Env Vars
-CLIENT_URL=https://gkdhassbank.vercel.app
+CLIENT_URL=https://gkbank.vercel.app
 ALLOW_VERCEL_PREVIEWS=false
 NODE_ENV=production
 ```
@@ -122,7 +122,7 @@ VITE_API_URL=https://digital-loan-approval.vercel.app/api
 ### Development Setup (Flexible)
 ```bash
 # Backend Vercel Env Vars
-CLIENT_URL=https://gkdhassbank.vercel.app,http://localhost:5173
+CLIENT_URL=https://gkbank.vercel.app,http://localhost:5173
 ALLOW_VERCEL_PREVIEWS=true
 NODE_ENV=production
 ```
@@ -155,7 +155,7 @@ VITE_API_URL=https://digital-loan-approval.vercel.app/api
 
 ## Quick Links
 
-- Production Frontend: https://gkdhassbank.vercel.app
+- Production Frontend: https://gkbank.vercel.app
 - Production Backend: https://digital-loan-approval.vercel.app
 - Backend Health: https://digital-loan-approval.vercel.app/
 - Vercel Dashboard: https://vercel.com/dashboard

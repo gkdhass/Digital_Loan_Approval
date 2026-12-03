@@ -1,68 +1,118 @@
 const mongoose = require('mongoose');
 
-// Serverless-safe connection caching
-// Using a cached connection variable that persists across function invocations
-let cached = global.mongoose;
-
-if (!cached) {
-  cached = global.mongoose = { conn: null, promise: null };
-}
-
-// Disable buffering - fail fast instead of waiting 10s
+// Fail fast instead of buffering queries while disconnected.
 mongoose.set('bufferCommands', false);
 
+// Cache the connection across serverless invocations (Vercel reuses warm containers).
+const cache = global.mongoose || (global.mongoose = { conn: null, promise: null, lastError: null });
+
+const DB_OPTIONS = {
+  bufferCommands: false,
+  serverSelectionTimeoutMS: 5000, // fail fast; Vercel function maxDuration is 30s
+  socketTimeoutMS: 45000,
+  maxPoolSize: 5,
+  family: 4, // force IPv4 - avoids Vercel IPv6 resolution issues with Atlas
+  autoIndex: process.env.NODE_ENV !== 'production',
+};
+
+/**
+ * Connect to MongoDB, reusing the cached connection when possible.
+ * Never calls process.exit(); callers should catch and return a JSON error.
+ */
 const connectDB = async () => {
-  // If we already have a connection, reuse it
-  if (cached.conn) {
-    console.log('✅ MongoDB reusing cached connection');
-    return cached.conn;
+  // Reuse a connection only when the socket is actually connected.
+  if (cache.conn && mongoose.connection.readyState === 1) {
+    return cache.conn;
   }
 
-  // If a connection promise is in progress, wait for it
-  if (!cached.promise) {
-    const opts = {
-      serverSelectionTimeoutMS: 30000, // 30s for Vercel cold starts
-      socketTimeoutMS: 45000,
-      family: 4, // Force IPv4 (Vercel IPv6 issues)
-      bufferCommands: false, // Disable buffering globally
-    };
+  // Drop stale cache entries (disconnected / disconnecting / error state).
+  if (cache.conn && mongoose.connection.readyState !== 1) {
+    cache.conn = null;
+    cache.promise = null;
+  }
 
-    console.log('🔌 Initiating new MongoDB connection...');
-    
-    cached.promise = mongoose.connect(process.env.MONGODB_URI, opts)
-      .then((mongoose) => {
-        console.log(`✅ MongoDB Connected: ${mongoose.connection.host}`);
-        return mongoose;
+  if (!process.env.MONGODB_URI) {
+    const error = new Error('MONGODB_URI is not configured');
+    error.statusCode = 503;
+    error.errorCode = 'MONGODB_URI_MISSING';
+    throw error;
+  }
+
+  if (!cache.promise) {
+    console.log('[db] Creating new MongoDB connection...');
+
+    cache.promise = mongoose
+      .connect(process.env.MONGODB_URI, DB_OPTIONS)
+      .then((mongooseInstance) => {
+        cache.conn = mongooseInstance;
+        cache.lastError = null;
+        console.log(`[db] MongoDB connected: ${mongooseInstance.connection.host}`);
+        return mongooseInstance;
       })
       .catch((error) => {
-        console.error(`❌ MongoDB Connection Error: ${error.message}`);
-        console.error(`❌ Connection String Host: ${process.env.MONGODB_URI?.split('@')[1]?.split('/')[0] || 'unknown'}`);
-        
-        // Clear the failed promise so next request can retry
-        cached.promise = null;
-        
-        throw new Error(`Database connection failed: ${error.message}`);
+        // Clear the failed promise so the next request can retry.
+        cache.conn = null;
+        cache.promise = null;
+        cache.lastError = error;
+
+        console.error('[db] MongoDB connection failed:', error.message);
+
+        const wrapped = new Error('Database connection failed');
+        wrapped.statusCode = 503;
+        wrapped.errorCode = 'DB_UNAVAILABLE';
+        wrapped.cause = error;
+        throw wrapped;
       });
   }
 
-  // Wait for the connection promise to resolve
-  cached.conn = await cached.promise;
-  return cached.conn;
+  try {
+    cache.conn = await cache.promise;
+    return cache.conn;
+  } catch (error) {
+    cache.conn = null;
+    cache.promise = null;
+    throw error;
+  }
 };
 
-// Handle connection events
-mongoose.connection.on('disconnected', () => {
-  console.warn('⚠️ MongoDB disconnected');
-  // Clear cache on disconnect so next request reconnects
-  cached.conn = null;
-  cached.promise = null;
-});
+/**
+ * Snapshot of the current connection state - safe to call at any time.
+ */
+const getDbState = () => {
+  const readyState = mongoose.connection.readyState;
+  const statusMap = {
+    0: 'disconnected',
+    1: 'connected',
+    2: 'connecting',
+    3: 'disconnecting',
+  };
 
-mongoose.connection.on('error', (err) => {
-  console.error('❌ MongoDB connection error:', err.message);
-  // Clear cache on error
-  cached.conn = null;
-  cached.promise = null;
-});
+  return {
+    status: statusMap[readyState] || 'unknown',
+    readyState,
+    connected: readyState === 1,
+    lastError: cache.lastError ? cache.lastError.message : null,
+  };
+};
+
+const isDbConnected = () => mongoose.connection.readyState === 1;
+
+// Register listeners once per process. They only update the cache; they never exit.
+if (!global.mongooseListenersAttached) {
+  global.mongooseListenersAttached = true;
+
+  mongoose.connection.on('disconnected', () => {
+    console.warn('[db] MongoDB disconnected');
+    cache.conn = null;
+    cache.promise = null;
+  });
+
+  mongoose.connection.on('error', (error) => {
+    console.error('[db] MongoDB connection error:', error.message);
+    cache.lastError = error;
+  });
+}
 
 module.exports = connectDB;
+module.exports.getDbState = getDbState;
+module.exports.isDbConnected = isDbConnected;

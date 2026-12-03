@@ -3,6 +3,10 @@ const FormData = require('form-data');
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:5001';
 
+// OCR is best-effort; keep the caller responsive even if the AI service is down.
+const AI_TIMEOUT_MS = Math.min(Number(process.env.AI_SERVICE_TIMEOUT_MS) || 3000, 3000);
+const AI_HEALTH_TIMEOUT_MS = Math.min(AI_TIMEOUT_MS, 2500);
+
 /**
  * Call AI service to perform OCR verification on document
  * @param {Buffer} fileBuffer - Document image buffer
@@ -48,7 +52,7 @@ async function verifyDocumentOCR(fileBuffer, fileName, documentType, registeredN
       `${AI_SERVICE_URL}/ocr-verify`,
       formData,
       {
-        timeout: 30000, // 30 second timeout for OCR processing
+        timeout: AI_TIMEOUT_MS, // 3s max - fall back to manual review
         headers: formData.getHeaders(),
       }
     );
@@ -115,7 +119,7 @@ async function verifyDocumentOCR(fileBuffer, fileName, documentType, registeredN
 async function checkOCRServiceHealth() {
   try {
     const response = await axios.get(`${AI_SERVICE_URL}/health`, {
-      timeout: 5000,
+      timeout: AI_HEALTH_TIMEOUT_MS,
     });
     return response.status === 200;
   } catch (error) {

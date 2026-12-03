@@ -39,19 +39,24 @@ JWT_SECRET=your_very_long_secure_random_string_min_32_characters
 JWT_EXPIRE=7d
 
 # Admin Seed (optional if not running seed)
-ADMIN_EMAIL=dhassgkd@gmail.com
-ADMIN_PASSWORD=dhassgkd
+ADMIN_EMAIL=<admin_email>
+ADMIN_PASSWORD=<strong_admin_password>
 
 # Cloudinary
 CLOUDINARY_CLOUD_NAME=your_cloud_name
 CLOUDINARY_API_KEY=your_api_key
 CLOUDINARY_API_SECRET=your_api_secret
 
-# Email (Optional - for notifications)
-EMAIL_SERVICE=gmail
+# Email (optional - for notifications)
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
 EMAIL_USER=your_email@gmail.com
 EMAIL_PASSWORD=your_gmail_app_password
 EMAIL_FROM=noreply@loanapproval.com
+
+# AI service (Flask risk/OCR microservice, hosted separately)
+AI_SERVICE_URL=https://your-ai-service.example.com
+AI_SERVICE_TIMEOUT_MS=3000
 
 # Frontend URL (IMPORTANT - set after deploying frontend)
 CLIENT_URL=https://your-frontend-app.vercel.app
@@ -105,8 +110,8 @@ VITE_API_URL=https://digital-loan-approval-api.vercel.app/api
 # EmailJS Configuration (from your EmailJS dashboard)
 VITE_EMAILJS_SERVICE_ID=service_xxxxxxx
 VITE_EMAILJS_PUBLIC_KEY=your_public_key
-VITE_EMAILJS_TEMPLATE_SUBMISSION=template_1grm5uf
-VITE_EMAILJS_TEMPLATE_DECISION=template_jqn7gcp
+VITE_EMAILJS_TEMPLATE_SUBMISSION=<submission_template_id>
+VITE_EMAILJS_TEMPLATE_DECISION=<decision_template_id>
 ```
 
 ### 3. Update Server CLIENT_URL

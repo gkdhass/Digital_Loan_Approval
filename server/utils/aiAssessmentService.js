@@ -1,15 +1,22 @@
-const OpenAI = require('openai');
-const Tesseract = require('tesseract.js');
 const axios = require('axios');
 const Document = require('../models/Document');
 const LoanApplication = require('../models/LoanApplication');
 
-// Initialize OpenAI client
-const openai = process.env.OPENAI_API_KEY 
-  ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
-  : null;
+// Heavy SDKs (openai, tesseract.js) are required lazily inside the functions
+// that need them so cold starts for auth/application routes stay small.
 
-const TIMEOUT_MS = parseInt(process.env.OPENAI_TIMEOUT) || 30000;
+// Initialize the OpenAI client on first use.
+let openaiClient = null;
+const getOpenAIClient = () => {
+  if (!process.env.OPENAI_API_KEY) return null;
+  if (!openaiClient) {
+    const OpenAI = require('openai');
+    openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  }
+  return openaiClient;
+};
+
+const TIMEOUT_MS = parseInt(process.env.OPENAI_TIMEOUT, 10) || 30000;
 
 /**
  * Extract text from an image URL using Tesseract OCR
@@ -27,6 +34,9 @@ const extractTextFromImage = async (imageUrl) => {
 
     // Convert to buffer (stays in memory, no disk write)
     const imageBuffer = Buffer.from(response.data);
+
+    // Lazy-load Tesseract only when OCR is actually requested.
+    const Tesseract = require('tesseract.js');
 
     // Run OCR directly on the buffer (in-memory processing)
     const result = await Tesseract.recognize(imageBuffer, 'eng', {
@@ -88,6 +98,7 @@ const processDocuments = async (documents) => {
  * @returns {Promise<Object>} - AI assessment result
  */
 const callOpenAI = async (application, extractedDocuments) => {
+  const openai = getOpenAIClient();
   if (!openai) {
     throw new Error('OpenAI API key not configured');
   }

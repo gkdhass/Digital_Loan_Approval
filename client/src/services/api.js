@@ -1,15 +1,45 @@
 import axios from 'axios';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const DEPLOYED_API_URL = 'https://digital-loan-approval.vercel.app/api';
+
+// Prefer the build-time env var; fall back to the deployed backend so a
+// missing VITE_API_URL doesn't silently point production at localhost.
+const API_URL = (import.meta.env.VITE_API_URL || DEPLOYED_API_URL).replace(/\/+$/, '');
 
 // Create axios instance
 const api = axios.create({
   baseURL: API_URL,
+  timeout: 15000, // 15s - fail faster than the browser/network timeout
   withCredentials: true, // Enable credentials for CORS
   headers: {
     'Content-Type': 'application/json'
   }
 });
+
+/**
+ * Convert low-level axios/network errors into messages that are safe to show
+ * directly in the UI (instead of "Request failed with status code 503").
+ */
+const getFriendlyErrorMessage = (error) => {
+  const status = error.response?.status;
+
+  if (!error.response) {
+    if (error.code === 'ECONNABORTED' || /timeout/i.test(error.message || '')) {
+      return 'The server took too long to respond. Please check your connection and try again.';
+    }
+    return 'Unable to reach the server. Please check your internet connection and try again.';
+  }
+
+  if (status === 503) {
+    return 'The service is temporarily unavailable. Please try again in a few seconds.';
+  }
+
+  if (status >= 500) {
+    return 'Something went wrong on our end. Please try again shortly.';
+  }
+
+  return error.response?.data?.message || error.message || 'Request failed. Please try again.';
+};
 
 // Request interceptor - attach auth token
 api.interceptors.request.use(
@@ -59,10 +89,31 @@ api.interceptors.response.use(
       }
     }
     
-    // For other errors, pass them through
+    // For other errors, attach a friendly message. For network failures and
+    // 5xx responses we also replace the raw axios message so existing UI code
+    // (`err.response?.data?.message || err.message`) shows something useful.
+    const friendlyMessage = getFriendlyErrorMessage(error);
+    error.friendlyMessage = friendlyMessage;
+
+    const isNetworkOrServerError =
+      !error.response || error.response.status >= 500 || error.code === 'ECONNABORTED';
+
+    if (isNetworkOrServerError) {
+      error.originalMessage = error.message;
+      error.message = friendlyMessage;
+
+      if (error.response?.data && typeof error.response.data === 'object') {
+        error.response.data.originalMessage = error.response.data.message;
+        error.response.data.message = friendlyMessage;
+      }
+    }
+
     return Promise.reject(error);
   }
 );
+
+// Exported for debugging / startup diagnostics.
+export { API_URL };
 
 // Auth API
 export const authAPI = {

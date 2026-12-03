@@ -179,9 +179,22 @@ const ApplyLoan = () => {
       const applicationData = response.data;
 
       const user = JSON.parse(localStorage.getItem('user'));
+
+      const serviceId = import.meta.env.VITE_EMAILJS_SERVICE_ID;
+      // Accept both names used across deployments.
+      const templateId =
+        import.meta.env.VITE_EMAILJS_TEMPLATE_SUBMISSION ||
+        import.meta.env.VITE_EMAILJS_TEMPLATE_SUBMITTED;
+      const publicKey = import.meta.env.VITE_EMAILJS_PUBLIC_KEY;
+
+      if (!serviceId || !templateId || !publicKey) {
+        console.warn('EmailJS is not fully configured - skipping submission email');
+        return;
+      }
+
       await emailjs.send(
-        import.meta.env.VITE_EMAILJS_SERVICE_ID,
-        import.meta.env.VITE_EMAILJS_TEMPLATE_SUBMISSION,
+        serviceId,
+        templateId,
         {
           to_email: user.email,
           customer_name: user.fullName,
@@ -189,7 +202,7 @@ const ApplyLoan = () => {
           loan_amount: applicationData.loanAmount,
           loan_type: selectedLoanType?.name || 'Loan',
         },
-        import.meta.env.VITE_EMAILJS_PUBLIC_KEY
+        publicKey
       );
       console.log('Application submission email sent via EmailJS');
     } catch (emailError) {

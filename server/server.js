@@ -1,127 +1,220 @@
 require('dotenv').config();
+
 const express = require('express');
 const cors = require('cors');
+
 const connectDB = require('./config/db');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
 
-// Global error handlers for uncaught errors (CRITICAL for serverless stability)
+const NODE_ENV = process.env.NODE_ENV || 'development';
+const isVercel = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+
+// Required for the API to work. Missing values produce a clear JSON error,
+// never a crash/exit.
+const REQUIRED_ENV = ['MONGODB_URI', 'JWT_SECRET', 'CLIENT_URL'];
+
+const getMissingEnv = () =>
+  REQUIRED_ENV.filter((key) => !process.env[key] || !process.env[key].trim());
+
+// Startup diagnostics (never throw/exit). The request middleware below turns
+// missing variables into a clear JSON error.
+const missingEnvAtBoot = getMissingEnv();
+if (missingEnvAtBoot.length > 0) {
+  console.error('[env] Missing required environment variables:', missingEnvAtBoot.join(', '));
+} else {
+  console.log('[env] Required environment variables are present');
+}
+
+// Vercel runs behind a proxy - required for req.ip / rate limiting / secure cookies.
+app.set('trust proxy', 1);
+
+// Never let an uncaught error kill the serverless function process.
 process.on('uncaughtException', (error) => {
   console.error('💥 UNCAUGHT EXCEPTION:', error);
-  console.error('Stack:', error.stack);
-  // In serverless, log but don't exit - the function will terminate naturally
 });
 
-process.on('unhandledRejection', (reason, promise) => {
-  console.error('💥 UNHANDLED REJECTION at:', promise);
-  console.error('Reason:', reason);
-  // In serverless, log but don't exit
+process.on('unhandledRejection', (reason) => {
+  console.error('💥 UNHANDLED REJECTION:', reason);
 });
 
-// Connect to MongoDB (MUST be awaited in serverless before routes execute)
-// This is wrapped in an async IIFE or handled via middleware
+// ---------------------------------------------------------------------------
+// CORS (must run before env/DB checks so OPTIONS preflight always succeeds)
+// ---------------------------------------------------------------------------
+const normalizeOrigin = (origin) => origin.trim().replace(/\/+$/, '');
 
-// CORS Configuration - Allow multiple origins + Vercel preview URLs
-const allowedOrigins = [
+const configuredOrigins = [
+  'https://gkbank.vercel.app',
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:3000',
-  ...(process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',').map(url => url.trim()) : []),
+  ...(process.env.CLIENT_URL
+    ? process.env.CLIENT_URL.split(',').map(normalizeOrigin).filter(Boolean)
+    : []),
 ];
 
-// Vercel preview URL pattern (optional - allows all *.vercel.app preview URLs)
-const isVercelPreviewURL = (origin) => {
-  return origin && origin.match(/^https:\/\/.*\.vercel\.app$/);
+const allowedOrigins = [...new Set(configuredOrigins.map(normalizeOrigin))];
+
+const isAllowedOrigin = (origin) => {
+  // Allow non-browser clients (curl/Postman/mobile) with no Origin header.
+  if (!origin) return true;
+
+  const normalized = normalizeOrigin(origin);
+
+  if (allowedOrigins.includes(normalized)) return true;
+
+  // Allow any localhost/127.0.0.1 port during development.
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)) return true;
+
+  // Optionally allow Vercel preview deployments.
+  if (
+    (isVercel || process.env.ALLOW_VERCEL_PREVIEWS === 'true') &&
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalized)
+  ) {
+    return true;
+  }
+
+  return false;
 };
 
-// Allow localhost/127.0.0.1 on any port (for development and browser preview)
-const isLocalhost = (origin) => {
-  return origin && (origin.match(/^http:\/\/localhost(:\d+)?$/) || origin.match(/^http:\/\/127\.0\.0\.1(:\d+)?$/));
-};
-
-// Auto-allow Vercel preview URLs if running on Vercel
-const isRunningOnVercel = process.env.VERCEL === '1';
-
-console.log('🔒 CORS Allowed Origins:', allowedOrigins);
-console.log('🚀 Running on Vercel:', isRunningOnVercel);
-
-app.use(cors({
-  origin: (origin, callback) => {
-    // Allow requests with no origin (mobile apps, Postman, curl)
-    if (!origin) return callback(null, true);
-    
-    // Check explicit allowed origins
-    if (allowedOrigins.includes(origin)) {
-      console.log('✅ CORS allowed (explicit):', origin);
+const corsOptions = {
+  origin(origin, callback) {
+    if (isAllowedOrigin(origin)) {
       return callback(null, true);
     }
-    
-    // Allow localhost/127.0.0.1 on any port (for development)
-    if (isLocalhost(origin)) {
-      console.log('✅ CORS allowed (localhost):', origin);
-      return callback(null, true);
-    }
-    
-    // Allow Vercel preview URLs if running on Vercel or explicitly enabled
-    if ((isRunningOnVercel || process.env.ALLOW_VERCEL_PREVIEWS === 'true') && isVercelPreviewURL(origin)) {
-      console.log('✅ CORS allowed (Vercel preview):', origin);
-      return callback(null, true);
-    }
-    
-    console.warn('❌ CORS blocked:', origin);
-    callback(null, false);
+    console.warn('[cors] Blocked origin:', origin);
+    return callback(null, false);
   },
   credentials: true,
-}));
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
+  optionsSuccessStatus: 204,
+  maxAge: 86400,
+};
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
-// Database connection middleware - CRITICAL for serverless
-// Ensures DB is connected before any route handler executes
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+console.log('🔒 CORS allowed origins:', allowedOrigins);
+console.log('🚀 Running on Vercel:', isVercel);
+
+// ---------------------------------------------------------------------------
+// Health check - deliberately registered BEFORE env/DB middleware so it can
+// report misconfiguration or a down database without crashing.
+// ---------------------------------------------------------------------------
+const buildHealth = async ({ checkDatabase = false } = {}) => {
+  const missingEnv = getMissingEnv();
+  let database = connectDB.getDbState();
+
+  if (checkDatabase && missingEnv.length === 0) {
+    try {
+      await connectDB();
+      database = connectDB.getDbState();
+    } catch (error) {
+      database = {
+        ...connectDB.getDbState(),
+        error: error.cause?.message || error.message,
+      };
+    }
+  }
+
+  return {
+    success: missingEnv.length === 0 && database.connected,
+    status:
+      missingEnv.length > 0
+        ? 'misconfigured'
+        : database.connected
+          ? 'ok'
+          : 'degraded',
+    message:
+      missingEnv.length > 0
+        ? 'Server is running but required environment variables are missing'
+        : 'Digital Loan Approval API is running',
+    timestamp: new Date().toISOString(),
+    environment: NODE_ENV,
+    vercel: isVercel,
+    database,
+    missingEnv,
+  };
+};
+
+app.get('/api/health', async (req, res) => {
+  try {
+    // Always respond 200 when the process itself is alive; "success"/"status"
+    // communicate whether the DB is reachable.
+    res.status(200).json(await buildHealth({ checkDatabase: true }));
+  } catch (error) {
+    res.status(200).json({
+      success: false,
+      status: 'error',
+      message: 'Health check failed',
+      error: error.message,
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
+app.get('/', async (req, res) => {
+  const health = await buildHealth();
+  res.status(200).json({
+    success: true,
+    message: 'Digital Loan Approval API is running',
+    health: '/api/health',
+    timestamp: new Date().toISOString(),
+    environment: NODE_ENV,
+    database: health.database,
+    missingEnv: health.missingEnv,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Environment validation - returns JSON, never throws/exits.
+// ---------------------------------------------------------------------------
+app.use((req, res, next) => {
+  const missingEnv = getMissingEnv();
+
+  if (missingEnv.length > 0) {
+    console.error('[env] Missing required environment variables:', missingEnv.join(', '));
+    return res.status(500).json({
+      success: false,
+      errorCode: 'ENV_MISSING',
+      message: 'Server misconfiguration: required environment variables are missing',
+      missingEnv,
+    });
+  }
+
+  next();
+});
+
+// ---------------------------------------------------------------------------
+// Database connection - awaited before every route handler.
+// ---------------------------------------------------------------------------
 app.use(async (req, res, next) => {
   try {
     await connectDB();
     next();
   } catch (error) {
-    console.error('❌ Database connection middleware error:', error);
-    res.status(503).json({
+    console.error(
+      '[db] Request blocked:',
+      error.message,
+      error.cause?.message ? `(${error.cause.message})` : ''
+    );
+
+    return res.status(503).json({
       success: false,
-      message: 'Database connection failed',
-      error: error.message,
+      errorCode: 'DB_UNAVAILABLE',
+      message: 'Database is temporarily unavailable. Please try again in a few seconds.',
     });
   }
 });
 
-// Routes (DB connection guaranteed by middleware above)
-app.get('/', async (req, res) => {
-  try {
-    const dbStatus = require('mongoose').connection.readyState;
-    const dbStatusText = {
-      0: 'disconnected',
-      1: 'connected',
-      2: 'connecting',
-      3: 'disconnecting',
-    }[dbStatus] || 'unknown';
-
-    res.json({
-      success: true,
-      message: 'Digital Loan Approval API is running',
-      timestamp: new Date().toISOString(),
-      environment: process.env.NODE_ENV || 'development',
-      database: dbStatusText,
-    });
-  } catch (error) {
-    console.error('❌ Health check error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Health check failed',
-      error: error.message,
-    });
-  }
-});
-
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/loan-types', require('./routes/loanTypeRoutes'));
 app.use('/api/applications', require('./routes/applicationRoutes'));
@@ -130,37 +223,32 @@ app.use('/api/notifications', require('./routes/notificationRoutes'));
 app.use('/api/dashboard', require('./routes/dashboardRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
 
-// Health check
-app.get('/api/health', (req, res) => {
-  res.json({
-    success: true,
-    message: 'Server is running',
-    timestamp: new Date().toISOString(),
+// Unknown API route -> JSON 404 (not Express HTML).
+app.use('/api', (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: `Route not found: ${req.method} ${req.originalUrl}`,
   });
 });
 
-// Error handler (must be last)
+// Error handler must be last.
 app.use(errorHandler);
 
+// ---------------------------------------------------------------------------
+// Local development only. On Vercel the app is exported, never listening.
+// ---------------------------------------------------------------------------
 const PORT = process.env.PORT || 5000;
 
-// Only start server if not in production (Vercel runs as serverless)
-if (process.env.NODE_ENV !== 'production') {
+if (!isVercel) {
   const server = app.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);
-    console.log(`📍 Environment: ${process.env.NODE_ENV || 'development'}`);
+    console.log(`📍 Environment: ${NODE_ENV}`);
   });
 
   server.on('error', (error) => {
-    if (error.code === 'EADDRINUSE') {
-      console.error(`❌ Port ${PORT} is already in use — stop the other process or change PORT in .env`);
-      process.exit(1);
-    } else {
-      console.error(`❌ Server error: ${error.message}`);
-      process.exit(1);
-    }
+    // Never exit: log and keep the process alive for diagnostics.
+    console.error(`❌ Server error: ${error.message}`);
   });
 }
 
-// Export for Vercel serverless
 module.exports = app;

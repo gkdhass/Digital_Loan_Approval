@@ -4,10 +4,6 @@ const Notification = require('../models/Notification');
 const AuditLog = require('../models/AuditLog');
 const User = require('../models/User');
 const Document = require('../models/Document');
-const { generateLoanAgreement } = require('../utils/pdfGenerator');
-const {
-  sendDocumentsRequestedEmail,
-} = require('../utils/emailService');
 const { predictLoanRisk } = require('../services/aiService');
 const { calculateEligibilityScore } = require('../utils/eligibilityScore');
 
@@ -344,6 +340,8 @@ exports.updateApplicationStatus = async (req, res, next) => {
     // Approved/Rejected emails are handled by EmailJS on the frontend admin panel
     if (user && status === 'documents_requested') {
       try {
+        // Lazy-load nodemailer-backed email service.
+        const { sendDocumentsRequestedEmail } = require('../utils/emailService');
         await sendDocumentsRequestedEmail(user, application, adminNotes);
       } catch (emailError) {
         console.error('Failed to send documents requested email:', emailError);
@@ -458,6 +456,8 @@ exports.generateAgreement = async (req, res, next) => {
     }
 
     console.log('[generateAgreement] Starting PDF generation...');
+    // Lazy-load pdfkit-backed generator only for agreement downloads.
+    const { generateLoanAgreement } = require('../utils/pdfGenerator');
     const pdfBuffer = await generateLoanAgreement(application, application.user, application.loanType);
     
     if (!pdfBuffer || pdfBuffer.length === 0) {

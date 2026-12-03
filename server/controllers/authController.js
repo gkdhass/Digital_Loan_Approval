@@ -3,6 +3,13 @@ const jwt = require('jsonwebtoken');
 
 // Generate JWT token
 const generateToken = (id) => {
+  if (!process.env.JWT_SECRET) {
+    const error = new Error('Server misconfiguration: JWT_SECRET is not set');
+    error.statusCode = 500;
+    error.errorCode = 'ENV_MISSING';
+    throw error;
+  }
+
   return jwt.sign({ id }, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRE || '7d',
   });
@@ -14,6 +21,13 @@ const generateToken = (id) => {
 exports.register = async (req, res, next) => {
   try {
     const { fullName, email, password, phone, role } = req.body;
+
+    if (!fullName || !email || !password || !phone) {
+      return res.status(400).json({
+        success: false,
+        message: 'Full name, email, password, and phone are required',
+      });
+    }
 
     // Check if user exists
     const existingUser = await User.findOne({ email });
@@ -56,6 +70,13 @@ exports.register = async (req, res, next) => {
 exports.login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email and password are required',
+      });
+    }
 
     console.log('[login] Attempt:', { email });
 
@@ -218,8 +239,11 @@ exports.uploadProfilePicture = async (req, res, next) => {
       });
     }
 
-    // Upload to Cloudinary
-    const result = await cloudinary.uploader.upload(req.file.path, {
+    // Upload to Cloudinary from the in-memory buffer (multer uses memoryStorage).
+    const b64 = Buffer.from(req.file.buffer).toString('base64');
+    const dataURI = `data:${req.file.mimetype};base64,${b64}`;
+
+    const result = await cloudinary.uploader.upload(dataURI, {
       folder: 'profile-pictures',
       transformation: [
         { width: 200, height: 200, crop: 'fill' },
@@ -234,9 +258,16 @@ exports.uploadProfilePicture = async (req, res, next) => {
       { new: true, runValidators: true }
     );
 
-    // Delete local file
-    const fs = require('fs');
-    fs.unlinkSync(req.file.path);
+    // Cleanup local file only if multer wrote one (disk storage); memory storage
+    // has no path so this is a no-op.
+    if (req.file.path) {
+      const fs = require('fs');
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch (cleanupError) {
+        console.warn('[profile-picture] Could not remove temp file:', cleanupError.message);
+      }
+    }
 
     res.json({
       success: true,

@@ -1,20 +1,33 @@
-const nodemailer = require('nodemailer');
-
-// Create transporter
+// Create transporter (nodemailer is loaded lazily so auth requests don't pay for it)
 const createTransporter = () => {
-  return nodemailer.createTransporter({
+  const nodemailer = require('nodemailer');
+  const port = Number(process.env.EMAIL_PORT) || 587;
+
+  return nodemailer.createTransport({
     host: process.env.EMAIL_HOST || 'smtp.gmail.com',
-    port: process.env.EMAIL_PORT || 587,
-    secure: false,
+    port,
+    secure: port === 465,
     auth: {
       user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASS,
+      pass: process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS,
     },
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
   });
 };
 
-// Send email helper with retry logic
-const sendEmail = async (options, retries = 3) => {
+// Send email helper with bounded retry logic (keeps requests under Vercel's
+// 30s maxDuration even when SMTP is unreachable).
+const sendEmail = async (options, retries = 2) => {
+  const hasCredentials =
+    process.env.EMAIL_USER && (process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS);
+
+  if (!hasCredentials) {
+    console.warn('[Email] Skipped - EMAIL_USER/EMAIL_PASSWORD are not configured');
+    return null;
+  }
+
   let lastError;
   
   for (let attempt = 1; attempt <= retries; attempt++) {

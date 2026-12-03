@@ -3,10 +3,13 @@ const LoanApplication = require('../models/LoanApplication');
 const Notification = require('../models/Notification');
 const AuditLog = require('../models/AuditLog');
 const User = require('../models/User');
-const cloudinary = require('../config/cloudinary');
-const { sendDocumentVerifiedEmail, sendDocumentRejectedEmail } = require('../utils/emailService');
-const { triggerAIAssessmentAsync, generateAIAssessment } = require('../utils/aiAssessmentService');
 const { verifyDocumentOCR, requiresOCR } = require('../services/ocrService');
+
+// Heavy modules are loaded lazily inside the handlers that need them so a
+// cold start for /api/auth/* never loads Cloudinary, Nodemailer, or Tesseract.
+const getCloudinary = () => require('../config/cloudinary');
+const getEmailService = () => require('../utils/emailService');
+const getAIAssessmentService = () => require('../utils/aiAssessmentService');
 
 // @desc    Upload document
 // @route   POST /api/documents/upload
@@ -75,7 +78,7 @@ exports.uploadDocument = async (req, res, next) => {
     const b64 = Buffer.from(req.file.buffer).toString('base64');
     const dataURI = `data:${req.file.mimetype};base64,${b64}`;
 
-    const result = await cloudinary.uploader.upload(dataURI, {
+    const result = await getCloudinary().uploader.upload(dataURI, {
       folder: 'loan-documents',
       resource_type: 'auto',
     });
@@ -117,7 +120,7 @@ exports.uploadDocument = async (req, res, next) => {
 
     // Trigger AI assessment asynchronously (non-blocking)
     // This runs in the background without delaying the response
-    triggerAIAssessmentAsync(applicationId);
+    getAIAssessmentService().triggerAIAssessmentAsync(applicationId);
 
     res.status(201).json({
       success: true,
@@ -372,7 +375,7 @@ exports.verifyDocument = async (req, res, next) => {
       // Send email
       if (user && application) {
         try {
-          await sendDocumentRejectedEmail(user, document, application, rejectionReason);
+          await getEmailService().sendDocumentRejectedEmail(user, document, application, rejectionReason);
         } catch (emailError) {
           console.error('Failed to send rejection email:', emailError);
         }
@@ -393,7 +396,7 @@ exports.verifyDocument = async (req, res, next) => {
       // Send email
       if (user && application) {
         try {
-          await sendDocumentVerifiedEmail(user, document, application);
+          await getEmailService().sendDocumentVerifiedEmail(user, document, application);
         } catch (emailError) {
           console.error('Failed to send verification email:', emailError);
         }
@@ -447,7 +450,7 @@ exports.deleteDocument = async (req, res, next) => {
 
     // Delete from Cloudinary
     if (document.cloudinaryId) {
-      await cloudinary.uploader.destroy(document.cloudinaryId);
+      await getCloudinary().uploader.destroy(document.cloudinaryId);
     }
 
     await document.deleteOne();
@@ -489,7 +492,7 @@ exports.triggerAIAssessment = async (req, res, next) => {
     await application.save();
 
     // Trigger assessment asynchronously
-    triggerAIAssessmentAsync(applicationId);
+    getAIAssessmentService().triggerAIAssessmentAsync(applicationId);
 
     res.json({
       success: true,
